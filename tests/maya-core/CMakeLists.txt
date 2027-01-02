@@ -1080,6 +1080,20 @@ if((MAYA_ENABLE_CUDA OR MAYA_ENABLE_HIP) AND TARGET q4_gpu AND TARGET q4_core)
   set_tests_properties(q4_test_q8_gemv_align PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
 
+if(MAYA_ENABLE_CUDA AND TARGET q4_gpu AND TARGET q4_core)
+  add_executable(q4_test_nc_p4_i8 "${CMAKE_CURRENT_LIST_DIR}/cuda_nc_p4_i8_test.cpp")
+  target_link_libraries(q4_test_nc_p4_i8 PRIVATE q4_gpu q4_core)
+  target_include_directories(q4_test_nc_p4_i8 PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../maya-core"
+    "${CMAKE_CURRENT_LIST_DIR}/../../maya-core/src/loader"
+    "${CMAKE_CURRENT_LIST_DIR}/../../maya-core/include/maya")
+  if(NOT MSVC)
+    target_compile_options(q4_test_nc_p4_i8 PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+  endif()
+  add_test(NAME q4_test_nc_p4_i8 COMMAND q4_test_nc_p4_i8)
+  set_tests_properties(q4_test_nc_p4_i8 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+
 if((MAYA_ENABLE_CUDA OR MAYA_ENABLE_HIP) AND TARGET q4_gpu AND TARGET q4_core)
   add_executable(q4_test_tc_prefill_parity "${CMAKE_CURRENT_LIST_DIR}/cuda_tc_prefill_parity_test.cpp")
   target_link_libraries(q4_test_tc_prefill_parity PRIVATE q4_gpu q4_core)

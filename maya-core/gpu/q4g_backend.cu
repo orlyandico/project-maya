@@ -5980,7 +5980,8 @@ class q4g_ops final : public q4g_ops_base {
             if (a.op == q4_nc_moe_w2_accum && a.x != nullptr && a.sel_idx != nullptr && a.scores != nullptr &&
                 a.out != nullptr && moe_pf_w_ok(a.w_d)) {
                 moe_pf_run_down(l, a.w_d, a.x, a.w_d.n_in, a.sel_idx, a.top_k, a.scores, a.top_k, nullptr, nullptr, 0,
-                                nullptr, 0, a.out, a.w_d.n_out, a.T, a.top_k, a.top_k, a.n_expert, true);
+                                nullptr, 0, a.out, a.w_d.n_out, a.T, a.top_k, a.top_k, a.n_expert, true, false,
+                                nc_p4_i8_experts());
                 return;
             }
         }
@@ -7665,7 +7666,8 @@ class q4g_ops final : public q4g_ops_base {
                            int32_t x_rows, float * y, int32_t ldy, int32_t T_slots, const int32_t * bucket,
                            const int32_t * tiles, int32_t ntile, bool apply_w_scale, bool reuse_x,
                            bool fuse_swiglu, float clamp_limit, bool fuse_sqrelu,
-                           int32_t max_experts, int32_t nc_w1_x = 0, const int32_t * x_sel = nullptr) {
+                           int32_t max_experts, int32_t nc_w1_x = 0, const int32_t * x_sel = nullptr,
+                           bool p4_i8 = false) {
         if (max_experts <= 0) {
             throw q4::error("GPU backend: moe_pf_grouped_mm requires positive max_experts");
         }
@@ -7698,6 +7700,24 @@ class q4g_ops final : public q4g_ops_base {
             am.epi   = q4_epi_scale;
             am.alpha = w.scale;
         }
+#if defined(Q4_GPU_CUDA) && !defined(Q4_GPU_EMU)
+        if (p4_i8 && q4g_p4_gemm_i8_ok(am)) {
+            const int32_t rows = x_div > 1 ? x_rows : std::max<int32_t>(x_rows, T_slots);
+            const int32_t ldq  = (int32_t) q4_xq_row_floats(w.n_in, 1);
+            q4a_mm        q{};
+            q.w   = w;
+            q.x   = x;
+            q.ldx = ldx;
+            q.y   = moe_pf_x_buf(l.dev, (uint64_t) rows * (uint64_t) ldq);
+            q.ldy = ldq;
+            q.T   = rows;
+            q4g_quant_fast(s, q, 1);
+            q4g_p4_gemm_i8(s, am, q.y, ldq, std::max<int32_t>(x_div, 1));
+            return false;
+        }
+#else
+        (void) p4_i8;
+#endif
         if (x_div > 1) {
 #if (defined(Q4_GPU_CUDA) || defined(Q4_GPU_HIP)) && !defined(Q4_GPU_EMU)
             const int g = gemm_env();
@@ -8038,6 +8058,16 @@ class q4g_ops final : public q4g_ops_base {
         }
     }
 
+    // MAYA_NC_P4_IQ3_PREFILL=1 (off by default: it changes the last bits of the logits): NemoChonk prompts on Pascal
+    // multiply IQ3_S experts with int8 activations (gpu/q4k_gemm_p4_i8.h) instead of FP32 ones.
+    bool nc_p4_i8_experts() const {
+        static const bool on = [] {
+            const char * e = std::getenv("MAYA_NC_P4_IQ3_PREFILL");
+            return e != nullptr && std::atoi(e) != 0;
+        }();
+        return on && !repeatable_;
+    }
+
     void moe_pf_run_nc_w1(const q4_launch & l, const q4a_nc & a) {
 #if defined(Q4_GPU_CUDA) && !defined(Q4_GPU_EMU)
         {
@@ -8083,7 +8113,7 @@ class q4g_ops final : public q4g_ops_base {
             }
             if (!moe_pf_grouped_mm(l, a.w_d, a.x + (int64_t) t0 * a.w_d.n_in, a.w_d.n_in, a.top_k, tc, out_c,
                                    a.w_d.n_out, t_slots, bucket, tiles, ntile, true, false, false, a.clamp_scale,
-                                   true, a.n_expert, nc_w1_x)) {
+                                   true, a.n_expert, nc_w1_x, nullptr, nc_p4_i8_experts())) {
                 q4a_moe_pf_epi ep{};
                 ep.out   = out_c;
                 ep.T     = t_slots;
@@ -8172,7 +8202,7 @@ class q4g_ops final : public q4g_ops_base {
                          const int32_t * sel, int32_t lsel, const float * wts, int32_t lwt, const float * scale_d,
                          const float * sh, int32_t ldsh, float * lane_ext, int32_t ldlane_ext, float * out,
                          int32_t ldo, int32_t T, int32_t k0, int32_t k_il, int32_t n_expert, bool apply_w_scale,
-                         bool skip_combine = false) {
+                         bool skip_combine = false, bool p4_i8 = false) {
 #if defined(Q4_GPU_CUDA) && !defined(Q4_GPU_EMU)
         {
             const bool   use_ext_lane = (lane_ext != nullptr && ldlane_ext >= w_d.n_out);
@@ -8324,7 +8354,7 @@ class q4g_ops final : public q4g_ops_base {
             // q4k_moe_pf_combine_body, avoiding a 256 MiB HBM2 MemsetAsync on every prefill bank.
             moe_pf_grouped_mm(l, w_d, act + (int64_t) t0 * k0 * lda, lda, 1, t_slots, lane, ldlane, tc * k_il, bucket,
                               tiles, ntile, apply_w_scale, false, false, 0.0f, false, n_expert, 0,
-                              (lsel == k0 && k0 == k_il) ? sel_c : nullptr);
+                              (lsel == k0 && k0 == k_il) ? sel_c : nullptr, p4_i8);
             if (!skip_combine) {
                 q4a_moe_pf_epi cp{};
                 cp.x        = lane;

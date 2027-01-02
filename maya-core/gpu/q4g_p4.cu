@@ -15,6 +15,7 @@
 #include "q4k_fitq_p4_gemm.h"
 #include "q4k_fitq_rot_a8.h"
 #include "q4k_gemm_p4.h"
+#include "q4k_gemm_p4_i8.h"
 #include "q4k_gemv_p4.h"
 #include "q4k_head_p4.h"
 #include "q4k_i8g128_p4.h"
@@ -65,6 +66,13 @@ void q4g_p4_gemm_launch(q4g_stream_t s, const q4a_mm & a, int min_c, int max_c) 
     const unsigned gy = a.tiles != nullptr ? (unsigned) (a.n_tiles * (4 / PN)) : (unsigned) ((a.T + 16 * PN - 1) / (16 * PN));
     Q4_LAUNCH(k, dim3((unsigned) ((a.w.n_out + 16 * RM - 1) / (16 * RM)), gy), dim3((unsigned) q4k_gemm_p4_nt),
               (q4k_gemm_p4_lds<TYPE, RM, PN, K>()), s, a, min_c, max_c);
+}
+
+template <int PN>
+__global__ void Q4_LAUNCH_BOUNDS(q4k_gemm_p4_nt, 2) q4g_p4_gemm_i8_entry(const q4a_mm a, const float * xq, int ldq, int x_div,
+                                                                         int min_c) {
+    Q4_DYNAMIC_SMEM(unsigned char, lds);
+    q4k_gemm_p4_i8<PN>(q4_item(), lds, a, xq, ldq, x_div, min_c);
 }
 
 // Grouped: most experts have few tokens, so the tiles of up to 32 columns take a narrower body than the rest.
@@ -959,6 +967,21 @@ bool q4g_p4_fitq_mm_bp4(void * stream_vp, const q4a_mm & a, float * scratch, uin
         }
     }
     return true;
+}
+
+bool q4g_p4_gemm_i8_ok(const q4a_mm & a) {
+    return a.w.type == q4::T_IQ3_S && a.tiles != nullptr && a.cols != nullptr && a.w.n_in > 0 && (a.w.n_in & 255) == 0 &&
+           ((uintptr_t) a.w.data & 1u) == 0u && (a.w.row_bytes & 1u) == 0u && q4g_p4_cur_dev();
+}
+
+void q4g_p4_gemm_i8(void * stream_vp, const q4a_mm & a, const float * xq, int32_t ldq, int32_t x_div) {
+    const q4g_stream_t s = static_cast<q4g_stream_t>(stream_vp);
+    const dim3 grid((unsigned) ((a.w.n_out + q4k_gemm_p4_i8_rows - 1) / q4k_gemm_p4_i8_rows), (unsigned) a.n_tiles);
+    auto *     narrow = &q4g_p4_gemm_i8_entry<2>;
+    auto *     wide   = &q4g_p4_gemm_i8_entry<4>;
+    Q4_LAUNCH(narrow, grid, dim3((unsigned) q4k_gemm_p4_nt), q4k_gemm_p4_i8_lds<2>(), s, a, xq, ldq, x_div, 1);
+    Q4_LAUNCH(wide, grid, dim3((unsigned) q4k_gemm_p4_nt), q4k_gemm_p4_i8_lds<4>(), s, a, xq, ldq, x_div, 33);
+    Q4G_CHECK(cudaGetLastError());
 }
 
 bool q4g_p4_gemm(void * stream_vp, const q4a_mm & a) {

@@ -51,6 +51,7 @@ These are opt-in and off by default, so the default answers and VRAM layout stay
 | `MAYA_Q4_GPU_GLM53_MLA_MMA` | `0`, `1` | CUDA compute capability 8.0 and newer: run fast-mode prompt MLA attention (`mode == 1`, `T >= 16`, `KVR == 512`, `H % 64 == 0`) through the 64-head FP16 tensor-core tile (`mma.sync.m16n8k16`) instead of the SIMT fast path. `0` keeps the SIMT path. |
 | `MAYA_Q4_GPU_GLM53_MLA_F16_ACC` | `0`, `1` | With the previous switch on: accumulate each tensor-core QK/PV product in FP16 instead of FP32. It shifts rounding slightly (the 64-head tile scales Q by a smaller power of two to keep products in range); the default is FP32 accumulation. |
 | `MAYA_Q4_GPU_GLM53_COMPACT_SCRATCH` | `0`, `1` | GPU backend: keep the GLM-5.3-Flash attention and FFN scratch in one arena. KDA and MLA attention layouts overlay each other because layers alternate, and FFN/MoE scratch reuses the attention arena after attention finishes. Attention scratch and FFN scratch are dead together for one layer; the arena is sized to the largest layout. `0` keeps the separate per-buffer allocations. Same answers; only peak scratch VRAM changes. |
+| `MAYA_NC_P4_IQ3_PREFILL` | `0`, `1` | Pascal GPUs (compute capability 6.1): NemoChonk prompt reading multiplies IQ3_S experts with int8 activations instead of FP32 ones. Faster, but it changes the last bits of the logits, so it is off by default. |
 
 ### SYCL single-token Q6_K decode
 

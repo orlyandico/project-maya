@@ -697,6 +697,8 @@ decode kernels read x with `__ldg` (`q4f_ldc`), and Q8_0 matrices on 16-byte bou
 - Pascal, more than 32 columns or grouped, Q8_0, IQ3_S and BF16: `q4k_gemm_p4` (`gpu/q4k_gemm_p4.h`), the same chains
   and the same combine, so the same bits. A thread owns whole outputs of a larger tile and runs their 16 chains one
   after another in the order `q4_sum16` consumes them; each weight is decoded once a tile.
+- `q4k_gemm_p4_i8` (`gpu/q4k_gemm_p4_i8.h`, off unless `MAYA_NC_P4_IQ3_PREFILL=1`): the same tiling for NemoChonk's
+  IQ3_S prompt experts on sm_6x, with int8 activations (`q4k_quantf`, P = 1) and `dp4a`. Not the canonical bits.
 - Class B against `q4k_gemv` column by column (a token's result does not depend on T or on its place in the batch),
   so P(1e-6) against `matmul` follows.
 - Fast paths (repeatable off), F(2e-3) with F16 inputs, F(1e-2) with BF16 or int8:
