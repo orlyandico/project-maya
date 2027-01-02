@@ -71,8 +71,10 @@ void q4g_p4_gemm_launch(q4g_stream_t s, const q4a_mm & a, int min_c, int max_c) 
 template <int PN>
 __global__ void Q4_LAUNCH_BOUNDS(q4k_gemm_p4_nt, 2) q4g_p4_gemm_i8_entry(const q4a_mm a, const float * xq, int ldq, int x_div,
                                                                          int min_c) {
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 610  // sm_60 has no dp4a and never runs this (q4g_p4_cur_dev)
     Q4_DYNAMIC_SMEM(unsigned char, lds);
     q4k_gemm_p4_i8<PN>(q4_item(), lds, a, xq, ldq, x_div, min_c);
+#endif
 }
 
 // Grouped: most experts have few tokens, so the tiles of up to 32 columns take a narrower body than the rest.
